@@ -137,6 +137,30 @@ function key(el, k, mods){
   key(D.querySelector('#texts [data-id="' + t2.id + '"]') || D, 'Escape');
   await wait(120);
 
+  /* ---------- H. 进入编辑是光标而非全选；双击便签也能编辑 ---------- */
+  var t3 = T.addText(420, 560, { text:'光标定位测试文字' });
+  await wait(220);
+  var sc3 = T.toScreen(t3.x + 26, t3.y + 10);
+  var rr3 = vp.getBoundingClientRect();
+  T.beginTextEdit(t3.id, { x: rr3.left + sc3.x, y: rr3.top + sc3.y });
+  await wait(180);
+  var selTxt = String(W.getSelection() || '');
+  ck(selTxt.length === 0, '带坐标进入编辑时不会整段全选（选中 "' + selTxt + '"）');
+  ck(T.editingTextId === t3.id, '带坐标进入编辑仍然处于编辑态');
+  var el3 = D.querySelector('#texts [data-id="' + t3.id + '"]');
+  key(el3, 'Escape');
+  await wait(150);
+
+  var nBox = D.querySelector('#notes .note[data-id="' + n1.id + '"]');
+  var nb = nBox.getBoundingClientRect();
+  nBox.dispatchEvent(new W.MouseEvent('dblclick', { bubbles:true, cancelable:true, clientX: nb.left + 24, clientY: nb.top + 24 }));
+  await wait(220);
+  ck(T.editingId === n1.id, '双击便签可以进入便签编辑');
+  var nEl3 = D.querySelector('#notes .note[data-id="' + n1.id + '"] .note-text');
+  if(nEl3) key(nEl3, 'Escape');
+  await wait(150);
+  ck(T.editingId === null, '便签编辑可正常退出');
+
  }catch(err){ fail++; P('\u2717 测试中断: ' + (err && err.message || err)); }
  P('== ' + pass + ' 通过 / ' + fail + ' 失败 ==');
  P('PROBE_END');

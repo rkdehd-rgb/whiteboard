@@ -1692,7 +1692,47 @@ function addText(wx, wy, opts){
   pushHist([{ k:'text.remove', id:t.id }], [{ k:'text.add', o: t }]);
   return t;
 }
-function beginTextEdit(id){
+/* 把光标放到点击位置（不再整段全选）；定位失败返回 false */
+function placeCaret(el, pt){
+  if(!pt || typeof pt.x !== 'number') return false;
+  let range = null;
+  try{
+    if(document.caretRangeFromPoint){
+      range = document.caretRangeFromPoint(pt.x, pt.y);
+    } else if(document.caretPositionFromPoint){
+      const pos = document.caretPositionFromPoint(pt.x, pt.y);
+      if(pos){
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+        range.collapse(true);
+      }
+    }
+  }catch(err){ range = null; }
+  if(!range) return false;
+  const node = range.startContainer;
+  if(!node || !el.contains(node.nodeType === 3 ? node.parentNode : node)) return false;
+  const s = window.getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  return true;
+}
+
+/* 读可编辑区的纯文本：把 <br> 与块级结束标签还原成换行，避免 Enter 换行被吃掉 */
+function readEditableText(el){
+  const html = el.innerHTML || '';
+  if(html.indexOf('<') < 0) return (el.textContent || '').replace(/\u00a0/g, ' ');
+  const fixed = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(div|p|li|h[1-6])>/gi, '\n');
+  const box = document.createElement('div');
+  box.innerHTML = fixed;
+  return (box.textContent || '').replace(/\u00a0/g, ' ');
+}
+
+function clearSelection(){
+  try{ const s = window.getSelection(); if(s) s.removeAllRanges(); }catch(err){}
+}
+
+function beginTextEdit(id, pt){
   const el = ensureTextEl(id); if(!el) return;
   editingTextId = id;
   el.setAttribute('contenteditable', 'plaintext-only');
@@ -1700,15 +1740,18 @@ function beginTextEdit(id){
   el.classList.add('editing');
   el.textContent = doc.texts[id] ? (doc.texts[id].text || '') : '';
   el.focus();
-  const r = document.createRange(); r.selectNodeContents(el);
-  const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  if(!placeCaret(el, pt)){
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
 }
 function commitTextEdit(){
   if(!editingTextId) return;
   const id = editingTextId; editingTextId = null;
   const el = textEls[id]; if(!el) return;
   el.classList.remove('editing'); el.removeAttribute('contenteditable');
-  const txt = (el.textContent||'').replace(/\u00a0/g, ' ').trim();
+  clearSelection();
+  const txt = readEditableText(el).trim();
   const t = doc.texts[id];
   if(!t){ renderTexts(); return; }
   if(txt){
@@ -2101,7 +2144,7 @@ document.addEventListener('pointerdown', e=>{
 vp.addEventListener('dblclick', e=>{
   const p = localPt(e), w = toWorld(p.x, p.y);
   const k = hitTop(w.x, w.y);
-  if(k && kType(k)==='tx') beginTextEdit(kId(k));
+  if(k && kType(k)==='tx') beginTextEdit(kId(k), { x:e.clientX, y:e.clientY });
 });
 
 /* ---------- 初始化 ---------- */
@@ -3192,8 +3235,9 @@ window.addEventListener('pointercancel', onUp);
 function onDown(e){
   if(e.target.closest('.selbar') || e.target.closest('.menu') || e.target.closest('.sheet')) return;
   if(e.button === 2) return;
-  // 正在编辑文本 → 交给浏览器
+  // 正在编辑文本 → 交给浏览器（便签 / 文本元素都一样）
   if(editingId && e.target.closest('.note')) return;
+  if(editingTextId && e.target.closest('.btext')) return;
 
   ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
   // 双指按下 → 进入缩放（正在编辑便签/文本时让给浏览器，避免打断输入）
@@ -3338,7 +3382,7 @@ function onDown(e){
   }
   if(tool === 'text'){
     const hitKey = hitTop(w.x, w.y);
-    if(hitKey && kType(hitKey)==='tx'){ beginTextEdit(kId(hitKey)); }
+    if(hitKey && kType(hitKey)==='tx'){ beginTextEdit(kId(hitKey), { x:e.clientX, y:e.clientY }); }
     else { const t = addText(w.x, w.y); sel.clear(); sel.add('tx:'+t.id); requestDraw(); beginTextEdit(t.id); }
     e.preventDefault(); return;
   }
@@ -3747,7 +3791,12 @@ $('#zFit').onclick = zoomFit;
 
 /* ---- 双击 ---- */
 vp.addEventListener('dblclick', e=>{
-  if(e.target.closest('.note') || e.target.closest('.bimg')) return;
+  if(e.target.closest('.bimg')) return;
+  const noteEl = e.target.closest('.note');
+  if(noteEl){
+    if(!editingId && noteEl.dataset.id) startEdit(noteEl.dataset.id, { x:e.clientX, y:e.clientY });
+    return;
+  }
   if(e.target.closest('.minimap') || e.target.closest('.zoombar')) return;
   if(editingId || editingTextId) return;
   const p = localPt(e);
@@ -3763,7 +3812,7 @@ vp.addEventListener('dblclick', e=>{
 });
 
 /* ---- 文本编辑 ---- */
-function startEdit(id){
+function startEdit(id, pt){
   const el = noteEls[id]; if(!el) return;
   editingId = id;
   el.classList.add('editing');
@@ -3774,10 +3823,12 @@ function startEdit(id){
   if(!(doc.notes[id] && doc.notes[id].text)) t.firstElementChild.textContent = '';
   t.style.fontSize = '15px';
   t.focus();
-  const range = document.createRange();
-  range.selectNodeContents(t);
-  const s = window.getSelection();
-  s.removeAllRanges(); s.addRange(range);
+  if(!placeCaret(t, pt)){
+    const range = document.createRange();
+    range.selectNodeContents(t); range.collapse(false);
+    const s = window.getSelection();
+    s.removeAllRanges(); s.addRange(range);
+  }
 }
 function endEdit(){
   if(!editingId) return;
@@ -3786,9 +3837,10 @@ function endEdit(){
   editingId = null;
   if(!el || !doc.notes[id]) return;
   el.classList.remove('editing');
+  clearSelection();
   const t = el.querySelector('.note-text');
   t.removeAttribute('contenteditable');
-  const txt = (t.textContent || '').replace(/\u00a0/g,' ').trim();
+  const txt = readEditableText(t).trim();
   const n = doc.notes[id];
   if((n.text||'') !== txt){
     const old = n.text || '';
@@ -3924,6 +3976,7 @@ const menuHandlers = {
    16. 快捷键
 ================================================================== */
 document.addEventListener('keydown', e=>{
+  if(e.isComposing) return;                        // 中文输入法组合中，全部交给输入法
   // 拖拽建图中按 Esc：取消，不创建（必须在 editingId 判断之前，否则拖拽时不会走到）
   if(e.key === 'Escape' && drag.kind === 'shapeDraw'){
     e.preventDefault();
