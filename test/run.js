@@ -49,7 +49,8 @@ const SPECS = [
   { name: 'shape', file: 'specs/shape.spec.html', desc: '图形拖拽创建' },
   { name: 'profile', file: 'specs/profile.spec.html', desc: '自定义用户名与协作同步' },
   { name: 'project', file: 'specs/project.spec.html', desc: '工程文件导出 / 导入' },
-  { name: 'edit', file: 'specs/edit.spec.html', desc: '文字编辑：退格不删元素、撤销与退出' }
+  { name: 'edit', file: 'specs/edit.spec.html', desc: '文字编辑：退格不删元素、撤销与退出' },
+  { name: 'thumbs', file: 'specs/thumbs.spec.html', desc: '存档缩略图与点击打开' }
 ];
 
 /* 注入到 IIFE 末尾的测试探针 */
@@ -65,6 +66,7 @@ window.__T = {
   drag, ptrs, pinch, setTool,
   applyMyProfile, cleanName, openProfile, closeProfPop, submitProfile, renderPresence,
   beginTextEdit, commitTextEdit, startEdit, endEdit,
+  makeBoardThumb, openBoards, closeBoards, newBoard, renderBoards,
   get editingId(){ return editingId; }, get editingTextId(){ return editingTextId; },
   buildProjectFile, importProjectData, sanitizeProjectDoc, exportProject, projFileName,
   switchBoard, readIndex, get PROJ_KIND(){ return PROJ_KIND; },

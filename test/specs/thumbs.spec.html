@@ -1,0 +1,65 @@
+<!DOCTYPE html><meta charset="utf-8"><title>thumbs 主线</title>
+<style>
+  body{font:13px/1.6 system-ui,"Microsoft YaHei",sans-serif;margin:0;padding:10px;background:#eef1f5}
+  #log{white-space:pre-wrap;background:#fff;padding:10px;border:1px solid #c8ccd3;border-radius:6px}
+  iframe{width:1200px;height:700px;border:1px solid #c8ccd3;margin-top:6px}
+</style>
+<div id="log">PROBE_BEGIN
+</div>
+<iframe id="fa" src="../.tmp/app.html"></iframe>
+<script>
+/* 主线 13：白板存档面板的缩略图 */
+var L = document.getElementById('log'), pass = 0, fail = 0;
+function P(s){ L.textContent += s + '\n'; try{ fetch('/_report?d=' + encodeURIComponent(L.textContent)); }catch(e){} }
+function ck(c, m){ if(c){ pass++; P('\u2713 ' + m); } else { fail++; P('\u2717 ' + m); } }
+function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ if(fn()) return true; }catch(e){} await wait(100);} return false; }
+
+(async function(){
+ try{
+  var fa = document.getElementById('fa');
+  if(!await until(function(){ return fa.contentWindow.__T; }, 15000)) throw new Error('探针未就绪');
+  var W = fa.contentWindow, D = W.document, T = W.__T;
+  await wait(900);
+  T.doOps([{ k:'clear' }]); await wait(400);
+  T.doOps([{ k:'clear' }]); await wait(300);
+
+  /* 造内容 */
+  T.addNote(320, 280, { text:'缩略图测试便签' });
+  T.addText(700, 300, { text:'缩略图里的文字' });
+  await wait(400);
+
+  var roomA = T.ROOM;
+
+  /* A. 生成缩略图 */
+  var url = await T.makeBoardThumb();
+  ck(typeof url === 'string' && url.indexOf('data:image/jpeg') === 0, '当前白板能生成 JPEG 缩略图');
+  ck(url.length > 1200, '缩略图不是空白（' + (url.length / 1024).toFixed(1) + 'KB）');
+
+  /* B. 面板里出现缩略图并回填 */
+  T.renderBoards();
+  T.openBoards();
+  await wait(1600);
+  var thumbs = D.querySelectorAll('#bpList .bp-thumb');
+  ck(thumbs.length >= 1, '存档列表渲染出缩略图位（' + thumbs.length + '）');
+  var curThumb = D.querySelector('#bpList .bp-thumb[data-thumb="' + roomA + '"]');
+  ck(!!curThumb && curThumb.classList.contains('has'), '当前白板的缩略图已回填');
+  T.closeBoards();
+
+  /* C. 点击另一块板的缩略图可以切换 */
+  var roomB = T.newBoard('缩略图测试B');
+  await wait(600);
+  ck(T.ROOM === roomB, '新建并切到第二块板');
+  T.openBoards();
+  await wait(800);
+  var thumbA = D.querySelector('#bpList .bp-thumb[data-thumb="' + roomA + '"]');
+  ck(!!thumbA, '第二块板的面板里能看到第一块板的缩略图');
+  if(thumbA) thumbA.dispatchEvent(new W.MouseEvent('click', { bubbles:true, cancelable:true }));
+  await wait(900);
+  ck(T.ROOM === roomA, '点击缩略图切回对应白板');
+
+ }catch(err){ fail++; P('\u2717 测试中断: ' + (err && err.message || err)); }
+ P('== ' + pass + ' 通过 / ' + fail + ' 失败 ==');
+ P('PROBE_END');
+})();
+</script>

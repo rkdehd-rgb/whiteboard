@@ -416,10 +416,16 @@ svg{display:block}
 .bp-item{display:flex;align-items:center;gap:10px;padding:9px 11px;border-bottom:1px solid #F0EEE9}
 .bp-item:last-child{border-bottom:0}
 .bp-item.cur{background:#FFF6F1}
+.bp-thumb{width:96px;height:62px;flex:0 0 auto;border-radius:8px;border:1px solid #ECE9E2;
+  background:#F5F3EE center/cover no-repeat;display:grid;place-items:center;cursor:pointer;overflow:hidden}
+.bp-thumb:hover{border-color:var(--accent)}
+.bp-thumb span{font-size:10px;color:#B7B3AA;white-space:nowrap}
+.bp-thumb.has span{display:none}
 .bp-main{flex:1;min-width:0}
 .bp-main b{display:block;font-size:12.5px;font-weight:600;color:var(--ui);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bp-main span{font-size:11px;color:var(--ui-3)}
+.bp-main span{font-size:11px;color:var(--ui-3);display:block;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bp-main .bp-time{font-size:10.5px;color:#A9A59D}
 .bp-ops{display:flex;gap:6px;flex:0 0 auto}
 .bp-ops button{font-size:11px;color:var(--ui-2);padding:4px 8px;border-radius:7px;
   background:#fff;border:1px solid var(--hair);font-family:inherit}
@@ -1692,7 +1698,47 @@ function addText(wx, wy, opts){
   pushHist([{ k:'text.remove', id:t.id }], [{ k:'text.add', o: t }]);
   return t;
 }
-function beginTextEdit(id){
+/* 把光标放到点击位置（不再整段全选）；定位失败返回 false */
+function placeCaret(el, pt){
+  if(!pt || typeof pt.x !== 'number') return false;
+  let range = null;
+  try{
+    if(document.caretRangeFromPoint){
+      range = document.caretRangeFromPoint(pt.x, pt.y);
+    } else if(document.caretPositionFromPoint){
+      const pos = document.caretPositionFromPoint(pt.x, pt.y);
+      if(pos){
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+        range.collapse(true);
+      }
+    }
+  }catch(err){ range = null; }
+  if(!range) return false;
+  const node = range.startContainer;
+  if(!node || !el.contains(node.nodeType === 3 ? node.parentNode : node)) return false;
+  const s = window.getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  return true;
+}
+
+/* 读可编辑区的纯文本：把 <br> 与块级结束标签还原成换行，避免 Enter 换行被吃掉 */
+function readEditableText(el){
+  const html = el.innerHTML || '';
+  if(html.indexOf('<') < 0) return (el.textContent || '').replace(/\u00a0/g, ' ');
+  const fixed = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(div|p|li|h[1-6])>/gi, '\n');
+  const box = document.createElement('div');
+  box.innerHTML = fixed;
+  return (box.textContent || '').replace(/\u00a0/g, ' ');
+}
+
+function clearSelection(){
+  try{ const s = window.getSelection(); if(s) s.removeAllRanges(); }catch(err){}
+}
+
+function beginTextEdit(id, pt){
   const el = ensureTextEl(id); if(!el) return;
   editingTextId = id;
   el.setAttribute('contenteditable', 'plaintext-only');
@@ -1700,15 +1746,18 @@ function beginTextEdit(id){
   el.classList.add('editing');
   el.textContent = doc.texts[id] ? (doc.texts[id].text || '') : '';
   el.focus();
-  const r = document.createRange(); r.selectNodeContents(el);
-  const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  if(!placeCaret(el, pt)){
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
 }
 function commitTextEdit(){
   if(!editingTextId) return;
   const id = editingTextId; editingTextId = null;
   const el = textEls[id]; if(!el) return;
   el.classList.remove('editing'); el.removeAttribute('contenteditable');
-  const txt = (el.textContent||'').replace(/\u00a0/g, ' ').trim();
+  clearSelection();
+  const txt = readEditableText(el).trim();
   const t = doc.texts[id];
   if(!t){ renderTexts(); return; }
   if(txt){
@@ -2101,7 +2150,7 @@ document.addEventListener('pointerdown', e=>{
 vp.addEventListener('dblclick', e=>{
   const p = localPt(e), w = toWorld(p.x, p.y);
   const k = hitTop(w.x, w.y);
-  if(k && kType(k)==='tx') beginTextEdit(kId(k));
+  if(k && kType(k)==='tx') beginTextEdit(kId(k), { x:e.clientX, y:e.clientY });
 });
 
 /* ---------- 初始化 ---------- */
@@ -3192,8 +3241,9 @@ window.addEventListener('pointercancel', onUp);
 function onDown(e){
   if(e.target.closest('.selbar') || e.target.closest('.menu') || e.target.closest('.sheet')) return;
   if(e.button === 2) return;
-  // 正在编辑文本 → 交给浏览器
+  // 正在编辑文本 → 交给浏览器（便签 / 文本元素都一样）
   if(editingId && e.target.closest('.note')) return;
+  if(editingTextId && e.target.closest('.btext')) return;
 
   ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
   // 双指按下 → 进入缩放（正在编辑便签/文本时让给浏览器，避免打断输入）
@@ -3338,7 +3388,7 @@ function onDown(e){
   }
   if(tool === 'text'){
     const hitKey = hitTop(w.x, w.y);
-    if(hitKey && kType(hitKey)==='tx'){ beginTextEdit(kId(hitKey)); }
+    if(hitKey && kType(hitKey)==='tx'){ beginTextEdit(kId(hitKey), { x:e.clientX, y:e.clientY }); }
     else { const t = addText(w.x, w.y); sel.clear(); sel.add('tx:'+t.id); requestDraw(); beginTextEdit(t.id); }
     e.preventDefault(); return;
   }
@@ -3747,7 +3797,12 @@ $('#zFit').onclick = zoomFit;
 
 /* ---- 双击 ---- */
 vp.addEventListener('dblclick', e=>{
-  if(e.target.closest('.note') || e.target.closest('.bimg')) return;
+  if(e.target.closest('.bimg')) return;
+  const noteEl = e.target.closest('.note');
+  if(noteEl){
+    if(!editingId && noteEl.dataset.id) startEdit(noteEl.dataset.id, { x:e.clientX, y:e.clientY });
+    return;
+  }
   if(e.target.closest('.minimap') || e.target.closest('.zoombar')) return;
   if(editingId || editingTextId) return;
   const p = localPt(e);
@@ -3763,7 +3818,7 @@ vp.addEventListener('dblclick', e=>{
 });
 
 /* ---- 文本编辑 ---- */
-function startEdit(id){
+function startEdit(id, pt){
   const el = noteEls[id]; if(!el) return;
   editingId = id;
   el.classList.add('editing');
@@ -3774,10 +3829,12 @@ function startEdit(id){
   if(!(doc.notes[id] && doc.notes[id].text)) t.firstElementChild.textContent = '';
   t.style.fontSize = '15px';
   t.focus();
-  const range = document.createRange();
-  range.selectNodeContents(t);
-  const s = window.getSelection();
-  s.removeAllRanges(); s.addRange(range);
+  if(!placeCaret(t, pt)){
+    const range = document.createRange();
+    range.selectNodeContents(t); range.collapse(false);
+    const s = window.getSelection();
+    s.removeAllRanges(); s.addRange(range);
+  }
 }
 function endEdit(){
   if(!editingId) return;
@@ -3786,9 +3843,10 @@ function endEdit(){
   editingId = null;
   if(!el || !doc.notes[id]) return;
   el.classList.remove('editing');
+  clearSelection();
   const t = el.querySelector('.note-text');
   t.removeAttribute('contenteditable');
-  const txt = (t.textContent || '').replace(/\u00a0/g,' ').trim();
+  const txt = readEditableText(t).trim();
   const n = doc.notes[id];
   if((n.text||'') !== txt){
     const old = n.text || '';
@@ -3924,6 +3982,7 @@ const menuHandlers = {
    16. 快捷键
 ================================================================== */
 document.addEventListener('keydown', e=>{
+  if(e.isComposing) return;                        // 中文输入法组合中，全部交给输入法
   // 拖拽建图中按 Esc：取消，不创建（必须在 editingId 判断之前，否则拖拽时不会走到）
   if(e.key === 'Escape' && drag.kind === 'shapeDraw'){
     e.preventDefault();
@@ -4646,6 +4705,7 @@ let exportSkipped = 0;
 ================================================================== */
 const IDB_NAME = 'wb-img-store';
 const IDB_STORE = 'imgs';
+const IDB_THUMBS = 'thumbs';
 let idbDb = null, idbBroken = false, idbPromise = null;
 const imgStored = Object.create(null);      // imageId -> 已确认入库的 src 长度
 
@@ -4656,11 +4716,12 @@ function idbOpen(){
   idbPromise = new Promise(resolve => {
     if(typeof indexedDB === 'undefined'){ idbBroken = true; return resolve(null); }
     let req;
-    try { req = indexedDB.open(IDB_NAME, 1); }
+    try { req = indexedDB.open(IDB_NAME, 2); }
     catch(err){ idbBroken = true; return resolve(null); }
     req.onupgradeneeded = () => {
       const db = req.result;
       if(db && !db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, { keyPath:'id' });
+      if(db && !db.objectStoreNames.contains(IDB_THUMBS)) db.createObjectStore(IDB_THUMBS, { keyPath:'id' });
     };
     req.onsuccess = () => { idbDb = req.result; resolve(idbDb); };
     req.onerror = () => { idbBroken = true; resolve(null); };
@@ -4685,6 +4746,41 @@ function idbPut(id, src){
     } catch(err){ resolve(false); }
   }));
 }
+function idbThumbStore(mode){
+  return idbOpen().then(db => {
+    if(!db) return null;
+    try{ return db.transaction(IDB_THUMBS, mode).objectStore(IDB_THUMBS); }
+    catch(err){ return null; }
+  });
+}
+function thumbPut(id, url){
+  if(!url) return Promise.resolve(false);
+  return idbThumbStore('readwrite').then(store => new Promise(resolve => {
+    if(!store) return resolve(false);
+    try{
+      const req = store.put({ id:id, url:url, ts:Date.now() });
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    }catch(err){ resolve(false); }
+  }));
+}
+function thumbGet(id){
+  return idbThumbStore('readonly').then(store => new Promise(resolve => {
+    if(!store) return resolve('');
+    try{
+      const req = store.get(id);
+      req.onsuccess = () => { const v = req.result; resolve(v && typeof v.url === 'string' ? v.url : ''); };
+      req.onerror = () => resolve('');
+    }catch(err){ resolve(''); }
+  }));
+}
+function thumbDel(id){
+  idbThumbStore('readwrite').then(store => {
+    if(!store) return;
+    try{ store.delete(id); }catch(err){}
+  }).catch(()=>{});
+}
+
 function idbDel(id){
   delete imgStored[id];
   idbStore('readwrite').then(store => {
@@ -6359,6 +6455,34 @@ function sortedBoards(){
   else list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
   return list;
 }
+/* 为当前白板生成缩略图（JPEG dataURL，存 IndexedDB），空板返回 '' */
+function makeBoardThumb(){
+  const room = ROOM;
+  return new Promise(function(resolve){
+    setTimeout(function(){
+      try{
+        if(!contentBounds()) return resolve('');
+        const oHD = exportHD, oGrid = exportGrid, oPF = exportPerFrame;
+        exportHD = false; exportGrid = false; exportPerFrame = false;
+        let r = null;
+        try{ r = renderExport(); }
+        finally{ exportHD = oHD; exportGrid = oGrid; exportPerFrame = oPF; }
+        if(!r || !r.canvas) return resolve('');
+        const src = r.canvas;
+        const W = 320, H = Math.max(1, Math.round(W * src.height / src.width));
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const g = c.getContext('2d');
+        g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, W, H);
+        g.drawImage(src, 0, 0, W, H);
+        const url = c.toDataURL('image/jpeg', 0.72);
+        thumbPut(room, url);
+        resolve(url);
+      }catch(err){ resolve(''); }
+    }, 30);
+  });
+}
+
 function renderBoards(){
   const list = sortedBoards();
   $('#bpCount').textContent = list.length;
@@ -6372,13 +6496,31 @@ function renderBoards(){
     const cur = b.id === ROOM;
     const stat = (b.n || 0) + ' 便签 · ' + (b.i || 0) + ' 图片 · ' + (b.s || 0) + ' 笔画';
     return '<div class="bp-item' + (cur ? ' cur' : '') + '" data-id="' + esc(b.id) + '">'
-      + '<div class="bp-main"><b>' + esc(b.name) + '</b><span>' + stat + ' · ' + fmtTime(b.updated || b.created) + '</span></div>'
+      + '<div class="bp-thumb" data-thumb="' + esc(b.id) + '" title="点击打开"><span>无预览</span></div>'
+      + '<div class="bp-main"><b>' + esc(b.name) + '</b>'
+      + '<span class="bp-stat">' + stat + '</span>'
+      + '<span class="bp-time">' + fmtTime(b.updated || b.created) + '</span></div>'
       + '<div class="bp-ops">'
       + '<button data-a="open"' + (cur ? ' disabled' : '') + '>' + (cur ? '当前' : '打开') + '</button>'
       + '<button data-a="save">覆盖</button>'
       + '<button data-a="del">删除</button>'
       + '</div></div>';
   }).join('');
+  fillBoardThumbs(list);
+}
+
+/* 异步补图：没有缩略图的显示占位，取到后设置背景 */
+function fillBoardThumbs(list){
+  const box = $('#bpList'); if(!box) return;
+  (list || []).forEach(function(b){
+    const el = box.querySelector('.bp-thumb[data-thumb="' + b.id + '"]');
+    if(!el) return;
+    thumbGet(b.id).then(function(url){
+      if(!url) return;
+      el.style.backgroundImage = 'url("' + url + '")';
+      el.classList.add('has');
+    });
+  });
 }
 
 /* --- 面板开合 --- */
@@ -6387,6 +6529,11 @@ function openBoards(){
   $('#bpName').value = '';
   renderBoards();
   bpEl.classList.add('on');
+  makeBoardThumb().then(function(url){
+    if(!url) return;
+    const el = document.querySelector('.bp-thumb[data-thumb="' + ROOM + '"]');
+    if(el){ el.style.backgroundImage = 'url("' + url + '")'; el.classList.add('has'); }
+  });
 }
 function closeBoards(){ bpEl.classList.remove('on'); }
 $('#boardsBtn').onclick = e => {
@@ -6432,6 +6579,7 @@ function clearBoardState(){
 function switchBoard(id, opts){
   if(!id || id === ROOM) return;
   flushSave();                                  // 切走前先落盘
+  makeBoardThumb();                             // 顺手更新当前板缩略图
   try{ netSend({ t:'leave', id:me.id }); }catch(err){}
   ROOM = id;
   LS_KEY = 'wb.doc.' + id;
@@ -6497,6 +6645,7 @@ function deleteBoard(id){
     : '删除白板『' + name + '』？\n该白板内容将被永久清除，无法恢复。';
   if(!confirm(msg)) return;
   purgeBoardImages(id);          // 先按存档内容清 IndexedDB，再删 localStorage
+  thumbDel(id);
   try{ localStorage.removeItem('wb.doc.' + id); }catch(err){}
   const rest = readIndex().filter(b => b.id !== id);
   writeIndex(rest);
@@ -6528,6 +6677,12 @@ function renameCurrent(){
 
 /* --- 面板事件 --- */
 $('#bpList').addEventListener('click', e => {
+  const th = e.target.closest('.bp-thumb');
+  if(th){
+    const it = th.closest('.bp-item');
+    if(it && it.dataset.id && it.dataset.id !== ROOM){ closeBoards(); switchBoard(it.dataset.id); }
+    return;
+  }
   const btn = e.target.closest('button[data-a]');
   if(!btn) return;
   const item = e.target.closest('.bp-item');
