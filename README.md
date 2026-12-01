@@ -170,6 +170,7 @@ TIMEOUT=120 node test/run.js  # 放宽单条主线超时（秒）
 | `shape` | 拖拽创建、最小尺寸、Esc 取消、吸附 |
 | `profile` | 身份弹层、名字清洗与截断、落盘持久化、`who` 广播改名 |
 | `project` | 工程结构、图片随包、JSON 往返、导入还原、脏数据清洗、非法文件拒绝 |
+| `edit` | 文字编辑态按键归属：退格不删元素、Ctrl+Z 交给浏览器、Esc 提交 |
 
 测试不会污染交付文件：`run.js` 每次把 `whiteboard.html` 复制到 `test/.tmp/app.html`，只在副本里注入探针。
 
@@ -186,7 +187,7 @@ deploy.sh                      云服务器一键部署（Ubuntu/Debian，system
 web/                           发布副本（页面 + 中继 + package.json）
 test/
   run.js                       回归入口
-  specs/*.spec.html, *.spec.js 十一条主线
+  specs/*.spec.html, *.spec.js 十二条主线
 协作白板服务器搭建说明.md/.html/.pdf   部署文档
 build_pdf.py                   由 md 生成上述 PDF
 *.png                          各功能的验证截图

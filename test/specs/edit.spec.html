@@ -1,0 +1,109 @@
+<!DOCTYPE html><meta charset="utf-8"><title>edit 主线</title>
+<style>
+  body{font:13px/1.6 system-ui,"Microsoft YaHei",sans-serif;margin:0;padding:10px;background:#eef1f5}
+  #log{white-space:pre-wrap;background:#fff;padding:10px;border:1px solid #c8ccd3;border-radius:6px}
+  iframe{width:1200px;height:700px;border:1px solid #c8ccd3;margin-top:6px}
+</style>
+<div id="log">PROBE_BEGIN
+</div>
+<iframe id="fa" src="../.tmp/app.html"></iframe>
+<script>
+/* 主线 12：文字编辑态下的按键不该被画布快捷键抢走
+   —— 回归的是「编辑文本按退格 → 元素被 deleteSelection 删掉」这个 bug */
+var L = document.getElementById('log'), pass = 0, fail = 0;
+function P(s){ L.textContent += s + '\n'; try{ fetch('/_report?d=' + encodeURIComponent(L.textContent)); }catch(e){} }
+function ck(c, m){ if(c){ pass++; P('\u2713 ' + m); } else { fail++; P('\u2717 ' + m); } }
+function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ if(fn()) return true; }catch(e){} await wait(80);} return false; }
+function key(el, k, mods){
+  var doc = el.ownerDocument || el;
+  var win = doc.defaultView || window;
+  var init = { key:k, bubbles:true, cancelable:true };
+  if(mods) for(var m in mods) init[m] = mods[m];
+  var ev = new win.KeyboardEvent('keydown', init);
+  el.dispatchEvent(ev);
+  return ev;
+}
+
+(async function(){
+ try{
+  var fa = document.getElementById('fa');
+  if(!await until(function(){ return fa.contentWindow.__T; }, 15000)) throw new Error('探针未就绪');
+  var W = fa.contentWindow, D = W.document, T = W.__T;
+  await wait(800);
+
+  T.doOps([{ k:'clear' }]); await wait(400);
+  T.doOps([{ k:'clear' }]); await wait(300);
+
+  /* ---------- A. 文本元素：退格不能删元素、不能退出编辑 ---------- */
+  var t1 = T.addText(260, 260, { text:'原始文本' });
+  await wait(250);
+  T.sel.clear(); T.sel.add('tx:' + t1.id);          // 模拟文本工具新建时的选中态（旧 bug 的触发条件）
+  T.beginTextEdit(t1.id);
+  await wait(150);
+
+  var el = D.querySelector('#texts [data-id="' + t1.id + '"]');
+  ck(!!el && el.isContentEditable, '文本元素进入编辑态（contenteditable）');
+  ck(T.editingTextId === t1.id, 'beginTextEdit 已记录编辑目标');
+
+  var ev1 = key(el, 'Backspace');
+  await wait(120);
+  ck(!!T.doc.texts[t1.id], '退格不再删除正在编辑的文本元素');
+  ck(ev1.defaultPrevented === false, '退格交还浏览器默认行为（可以正常删字）');
+  ck(T.editingTextId === t1.id, '退格后仍停在编辑态，没有退出');
+
+  /* ---------- B. 编辑态 Ctrl+Z 交给浏览器，不触发画布撤销 ---------- */
+  var ev2 = key(el, 'z', { ctrlKey:true });
+  await wait(120);
+  ck(ev2.defaultPrevented === false, '编辑态 Ctrl+Z 不被画布拦截');
+  ck(!!T.doc.texts[t1.id], '编辑态 Ctrl+Z 不会撤销掉元素');
+
+  /* ---------- C. Esc 结束编辑并保留内容 ---------- */
+  el.textContent = '改到一半的文本';
+  var ev3 = key(el, 'Escape');
+  await wait(180);
+  ck(T.editingTextId === null, 'Esc 退出文本编辑');
+  ck(ev3.defaultPrevented === true, 'Esc 由程序接管（不会传给浏览器）');
+  ck(!!T.doc.texts[t1.id] && T.doc.texts[t1.id].text === '改到一半的文本', '退出编辑时内容已提交，不是丢弃');
+
+  /* ---------- D. 便签：退格同样不删便签 ---------- */
+  var n1 = T.addNote(700, 320, { text:'便签原文本' });
+  await wait(250);
+  T.startEdit(n1.id);
+  await wait(150);
+  var nEl = D.querySelector('#notes .note[data-id="' + n1.id + '"] .note-text');
+  ck(!!nEl, '便签进入编辑态');
+  var ev4 = key(nEl, 'Backspace');
+  await wait(120);
+  ck(!!T.doc.notes[n1.id], '便签编辑时退格不删除便签');
+  ck(ev4.defaultPrevented === false, '便签编辑时退格不被拦截');
+  ck(T.editingId === n1.id, '便签仍在编辑态');
+
+  var nEl2 = D.querySelector('#notes .note[data-id="' + n1.id + '"] .note-text');
+  nEl2.textContent = '便签改过了';
+  key(nEl2, 'Escape');
+  await wait(200);
+  ck(T.editingId === null, '便签 Esc 退出编辑');
+  ck(T.doc.notes[n1.id] && T.doc.notes[n1.id].text === '便签改过了', '便签退出编辑保留内容');
+
+  /* ---------- E. 编辑态 Ctrl+S 仍立刻保存 ---------- */
+  T.beginTextEdit(t1.id);
+  await wait(120);
+  var el2 = D.querySelector('#texts [data-id="' + t1.id + '"]');
+  var ev5 = key(el2, 's', { ctrlKey:true });
+  await wait(120);
+  ck(ev5.defaultPrevented === true, '编辑态 Ctrl+S 仍由程序接管');
+  key(el2, 'Escape');
+  await wait(150);
+
+  /* ---------- F. 非编辑态退格仍然能删选中元素（没有被改坏） ---------- */
+  T.sel.clear(); T.sel.add('tx:' + t1.id);
+  var ev6 = key(D, 'Backspace');
+  await wait(180);
+  ck(!T.doc.texts[t1.id], '非编辑态退格仍删除选中元素');
+
+ }catch(err){ fail++; P('\u2717 测试中断: ' + (err && err.message || err)); }
+ P('== ' + pass + ' 通过 / ' + fail + ' 失败 ==');
+ P('PROBE_END');
+})();
+</script>

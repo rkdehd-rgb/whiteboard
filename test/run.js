@@ -48,7 +48,8 @@ const SPECS = [
   { name: 'pinch', file: 'specs/pinch.spec.html', desc: '手机端双指缩放' },
   { name: 'shape', file: 'specs/shape.spec.html', desc: '图形拖拽创建' },
   { name: 'profile', file: 'specs/profile.spec.html', desc: '自定义用户名与协作同步' },
-  { name: 'project', file: 'specs/project.spec.html', desc: '工程文件导出 / 导入' }
+  { name: 'project', file: 'specs/project.spec.html', desc: '工程文件导出 / 导入' },
+  { name: 'edit', file: 'specs/edit.spec.html', desc: '文字编辑：退格不删元素、撤销与退出' }
 ];
 
 /* 注入到 IIFE 末尾的测试探针 */
@@ -63,6 +64,8 @@ window.__T = {
   get tool(){ return tool; },
   drag, ptrs, pinch, setTool,
   applyMyProfile, cleanName, openProfile, closeProfPop, submitProfile, renderPresence,
+  beginTextEdit, commitTextEdit, startEdit, endEdit,
+  get editingId(){ return editingId; }, get editingTextId(){ return editingTextId; },
   buildProjectFile, importProjectData, sanitizeProjectDoc, exportProject, projFileName,
   switchBoard, readIndex, get PROJ_KIND(){ return PROJ_KIND; },
   get PROFILE_KEY(){ return PROFILE_KEY; },
@@ -83,7 +86,9 @@ window.__T = {
 `;
 
 function buildApp() {
-  fs.rmSync(TMP, { recursive: true, force: true });
+  // 某些环境下删除目录会被系统回收站工具拦截（ETIMEDOUT）；删不掉就沿用旧目录，
+  // 下面的 writeFileSync 会覆盖 app.html，不影响本次测试。
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
   fs.mkdirSync(TMP, { recursive: true });
   const src = fs.readFileSync(path.join(ROOT, 'whiteboard.html'), 'utf8');
   const tail = '\n})();\n</script>';

@@ -3876,14 +3876,23 @@ document.addEventListener('keydown', e=>{
     drag.kind = null; drag.preview = null; guides = []; drawOverlay();
     return;
   }
-  if(editingId){
-    if(e.key === 'Escape'){ e.preventDefault(); endEdit(); }
-    return;
-  }
-  // 焦点在输入框里（改名 / 中继地址）时，单键快捷键不应生效
+  /* 编辑态：便签、文本元素、评论输入框、面板输入框。
+     这些按键属于文本输入，绝不能落到画布快捷键上——
+     尤其是 Backspace：旧逻辑会走 deleteSelection()，把正在编辑的元素整个删掉。 */
   const ae = document.activeElement;
-  if(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')){
-    if(e.key === 'Escape') ae.blur();
+  const inField = !!(ae && (ae.isContentEditable || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+  if(editingId || editingTextId || inField){
+    if(e.key === 'Escape'){
+      if(editingId){ e.preventDefault(); endEdit(); }
+      else if(editingTextId){ e.preventDefault(); commitTextEdit(); }
+      else if(ae && ae.blur){ ae.blur(); }
+      return;
+    }
+    // 编辑中仍允许 Ctrl/Cmd+S 立即落盘；撤销、全选、复制等一律交给浏览器原生处理
+    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){
+      e.preventDefault();
+      flushSave(); renderBoards(); toast('已保存『' + boardName(ROOM) + '』');
+    }
     return;
   }
   const meta = e.metaKey || e.ctrlKey;
