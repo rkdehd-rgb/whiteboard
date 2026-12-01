@@ -328,6 +328,8 @@ svg{display:block}
 .sheet .wsbtn:hover{background:#000}
 .sheet .chk{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ui-2);margin-top:12px;cursor:pointer}
 .sheet .cloud-row{font-size:11.5px;color:#8A90A0;margin-top:9px}
+.sheet .cloud-user{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:11.5px;color:#8A90A0}
+.sheet .cloud-user .wsbtn{height:28px;padding:0 10px;font-size:11.5px}
 .sheet hr{border:0;height:1px;background:#F0EEE9;margin:14px 0 0}
 
 /* Toast */
@@ -697,6 +699,11 @@ svg{display:block}
 
       <label class="chk"><input type="checkbox" id="curChk" checked> 显示协作者光标</label>
       <div class="cloud-row" id="cloudState">云同步：未启用</div>
+      <div class="cloud-user">
+        <span id="cloudUserName">未登录：图片只保存在本机</span>
+        <button class="wsbtn" id="cloudLogin">微信登录同步图片</button>
+        <button class="mini" id="cloudLogout" style="display:none">退出</button>
+      </div>
     </div>
   </main>
 </div>
@@ -2544,6 +2551,12 @@ function msgsOr(v){
   }
   return out;
 }
+/* 云存储对象路径：只接受 shared/ 或 users/ 前缀，禁止 .. 与绝对路径 */
+function pathOr(v){
+  if(typeof v !== 'string' || v.length > 200) return undefined;
+  if(v.indexOf('..') >= 0) return undefined;
+  return /^(?:shared|users)\/[A-Za-z0-9._\-\/]{1,180}$/.test(v) ? v : undefined;
+}
 function srcOr(v){
   if(typeof v !== 'string' || !v) return undefined;
   if(v.length > IMG_SRC_MAX) return undefined;
@@ -2555,7 +2568,7 @@ const TYPE_FIELDS = {
   note:    ['x','y','w','h','color','text','z','ts','by','hidden'],
   stroke:  ['pts','color','size','ts','hidden'],
   edge:    ['from','to','z','ts','stroke','sw','dash','arrowE','arrowS','hidden'],
-  image:   ['x','y','w','h','src','nw','nh','name','z','ts','by','hidden','hasSrc'],
+  image:   ['x','y','w','h','src','nw','nh','name','z','ts','by','hidden','hasSrc','cloudPath'],
   frame:   ['x','y','w','h','ratio','scale','label','z','ts','hidden'],
   shape:   ['x','y','w','h','kind','fill','stroke','sw','dash','op','z','ts','hidden'],
   text:    ['x','y','w','text','size','color','align','z','ts','hidden'],
@@ -2598,6 +2611,7 @@ function coerceField(field, v){
     case 'by':            return byOr(v);
     case 'src':           return srcOr(v);
     case 'hasSrc':        return v === 1 ? 1 : undefined;
+    case 'cloudPath':     return pathOr(v);
   }
   return undefined;
 }
@@ -4498,6 +4512,8 @@ $('#presence').addEventListener('keydown', e=>{
     e.preventDefault(); e.stopPropagation(); toggleProfPop();
   }
 });
+$('#cloudLogin').onclick = function(){ cloudLogin(); };
+$('#cloudLogout').onclick = function(){ cloudLogout(); };
 $('#peerList').addEventListener('click', e=>{
   if(e.target.closest('[data-rename]')){ e.preventDefault(); openProfile(); }
 });
@@ -5787,7 +5803,15 @@ function initCloud(){
       publishableKey: CLOUD_CFG.publishableKey
     });
     cloudState = 'ready'; updateCloudUI();
-    cloudPull();
+    cloudHandleCallback().then(function(){
+      cloudPull();
+      cloudReadSession().then(function(u){ if(u) cloudSyncImages(); });
+    });
+    try{
+      cloud.auth.onAuthStateChange(function(){
+        cloudReadSession().then(function(u){ if(u) cloudSyncImages(); });
+      });
+    }catch(err){}
   }catch(err){
     cloudState = 'error'; updateCloudUI();
     console.warn('[cloud] init failed', err && err.message);
@@ -5873,6 +5897,7 @@ function cloudPull(){
       // 落本地，但别因为这次回填又立刻推回云端
       cloudSkipNext = true;
       saveSoon();
+      cloudSyncImages();                     // 快照里带 cloudPath 的图，登录后自动下载
       if(!cloudWarned){
         let noSrc = 0;
         for(const id in row.doc.images || {}){ if(!row.doc.images[id].src) noSrc++; }
@@ -5893,6 +5918,7 @@ function cloudSoon(force){
   if(!force && !cloudHasContent()) return;         // 空板不覆盖云端的既有内容
   if(cloudTimer) clearTimeout(cloudTimer);
   cloudTimer = setTimeout(function(){ cloudTimer = 0; cloudPushNow(); }, 2200);
+  cloudSyncImages();                       // 有人新增了带 cloudPath 的图，顺带补齐
 }
 
 function cloudPushNow(){
@@ -5918,6 +5944,161 @@ function cloudPushNow(){
       console.warn('[cloud] push failed', err && err.message);
       return false;
     });
+}
+
+
+/* ---------- 登录（微信扫码/授权）：只用于图片跨设备，不挡画板 ---------- */
+let cloudUser = null;
+let imgSyncRunning = false;
+
+function cloudAuthUI(){
+  const nm = $('#cloudUserName'), inBtn = $('#cloudLogin'), outBtn = $('#cloudLogout');
+  if(!nm) return;
+  if(cloudUser){
+    nm.textContent = (cloudUser.name || '已登录') + ' · 图片可跨设备';
+    nm.style.color = '#2E7D6B';
+    if(inBtn) inBtn.style.display = 'none';
+    if(outBtn) outBtn.style.display = '';
+  }else{
+    nm.textContent = cloud ? '未登录：图片只保存在本机' : '云服务不可用：图片只保存在本机';
+    nm.style.color = '#8A90A0';
+    if(inBtn){ inBtn.style.display = ''; inBtn.disabled = !cloud; }
+    if(outBtn) outBtn.style.display = 'none';
+  }
+}
+
+function cloudLogin(){
+  if(!cloud){ toast('云服务未连接，稍后再试'); return; }
+  const back = new URL(location.href);
+  ['code','state','provider'].forEach(function(k){ back.searchParams.delete(k); });
+  cloud.auth.signInWithOAuth({ provider: 'wechat', redirectTo: back.toString() })
+    .then(function(res){
+      if(res && res.error){ toast('发起微信登录失败：' + (res.error.message || res.error)); return; }
+      location.assign(res.data.url);
+    }).catch(function(err){ toast('发起微信登录失败：' + (err && err.message)); });
+}
+
+function cloudLogout(){
+  if(!cloud) return;
+  cloud.auth.signOut().then(function(){
+    cloudUser = null; cloudAuthUI();
+    toast('已退出：图片只保存在本机');
+  }).catch(function(){ toast('退出失败'); });
+}
+
+function cloudReadSession(){
+  if(!cloud) return Promise.resolve(null);
+  return cloud.auth.getSession().then(function(res){
+    const sess = res && res.data;
+    if(sess && sess.user){
+      cloudUser = {
+        id: sess.user.id,
+        name: sess.user.name || sess.user.nickname || sess.user.email || '已登录'
+      };
+    } else {
+      cloudUser = null;
+    }
+    cloudAuthUI();
+    return cloudUser;
+  }).catch(function(){ cloudUser = null; cloudAuthUI(); return null; });
+}
+
+/* 微信回调：一次性 code，处理完必须从地址栏清掉（保留 sharecode 与 #room） */
+function cloudHandleCallback(){
+  const q = new URLSearchParams(location.search);
+  if(q.get('provider') !== 'wechat' || !q.get('code')) return Promise.resolve(false);
+  function cleanUrl(){
+    const u = new URL(location.href);
+    ['code','state','provider'].forEach(function(k){ u.searchParams.delete(k); });
+    try{ history.replaceState(null, '', u.toString()); }catch(err){}
+  }
+  return cloud.auth.handleWechatWebCallback().then(function(res){
+    cleanUrl();
+    if(res && res.error){ toast('登录失败：' + (res.error.message || res.error)); return false; }
+    toast('微信登录成功，正在同步图片…');
+    return true;
+  }).catch(function(err){
+    cleanUrl();
+    toast('登录失败：' + (err && err.message));
+    return false;
+  });
+}
+
+/* ---------- 图片上传 / 下载（Storage） ---------- */
+function dataUrlToBlob(src){
+  const m = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(src || '');
+  if(!m) return null;
+  const mime = m[1] || 'image/jpeg';
+  try{
+    if(m[2]){
+      const bin = atob(m[3]);
+      const u = new Uint8Array(bin.length);
+      for(let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return new Blob([u], { type: mime });
+    }
+    return new Blob([decodeURIComponent(m[3])], { type: mime });
+  }catch(err){ return null; }
+}
+
+function blobToDataUrl(blob){
+  return new Promise(function(res, rej){
+    const fr = new FileReader();
+    fr.onload = function(){ res(String(fr.result)); };
+    fr.onerror = function(){ rej(new Error('read-failed')); };
+    fr.readAsDataURL(blob);
+  });
+}
+
+function cloudUploadImage(id){
+  const im = doc.images[id];
+  if(!im || !im.src || !cloudUser) return Promise.resolve(false);
+  const blob = dataUrlToBlob(im.src);
+  if(!blob) return Promise.resolve(false);
+  const path = cloud.storage.sharedPath(cloudUser.id, 'rooms/' + ROOM + '/' + id + '.jpg');
+  return cloud.storage.upload(path, blob, { contentType: blob.type || 'image/jpeg', upsert: true })
+    .then(function(res){
+      if(res && res.error){ console.warn('[img] upload failed', res.error.message || res.error); return false; }
+      doOps([{ k:'img.update', id:id, patch:{ cloudPath: path }, ts: now() }]);
+      return true;
+    }).catch(function(err){
+      console.warn('[img] upload failed', err && err.message);
+      return false;
+    });
+}
+
+function cloudDownloadImage(id){
+  const im = doc.images[id];
+  if(!im || !im.cloudPath || !cloudUser) return Promise.resolve(false);
+  return cloud.storage.download(im.cloudPath).then(function(res){
+    const blob = (res && res.data) ? res.data : res;
+    if(!blob || typeof blob.size !== 'number') return false;
+    return blobToDataUrl(blob).then(function(dataUrl){
+      const cur = doc.images[id];
+      if(!cur) return false;
+      cur.src = dataUrl;
+      delete cur.missing;
+      idbPut(id, dataUrl);                 // 本机缓存，离线/签名过期都不影响
+      syncImages(); requestDraw();
+      return true;
+    });
+  }).catch(function(err){
+    console.warn('[img] download failed', err && err.message);
+    return false;
+  });
+}
+
+/* 把「本机有的图推上去、云端有的图拉下来」跑一遍 */
+function cloudSyncImages(){
+  if(!cloud || !cloudUser || imgSyncRunning) return Promise.resolve();
+  const jobs = [];
+  for(const id in doc.images){
+    const im = doc.images[id]; if(!im) continue;
+    if(im.cloudPath && !im.src) jobs.push(cloudDownloadImage(id));
+    else if(im.src && !im.cloudPath) jobs.push(cloudUploadImage(id));
+  }
+  if(!jobs.length) return Promise.resolve();
+  imgSyncRunning = true;
+  return Promise.all(jobs).catch(function(){}).then(function(){ imgSyncRunning = false; });
 }
 
 /* 给线上排查留的最小接口（不含造数据能力） */
