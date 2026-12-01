@@ -480,6 +480,20 @@ svg{display:block}
 .cm-empty{font-size:12px;color:#999}
 .cm-foot{display:flex;gap:6px}
 .cm-input{flex:1;font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,.15);border-radius:8px}
+/* 登录门 */
+body.gating .app{display:none}
+.auth-gate{position:fixed;inset:0;z-index:4000;display:none;align-items:center;justify-content:center;
+  background:#F7F7F4;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#1B1D22}
+body.gating .auth-gate{display:flex}
+.auth-card{width:min(360px,86vw);background:#fff;border:1px solid #E3E2DD;border-radius:18px;
+  padding:30px 26px;box-shadow:0 18px 48px rgba(16,18,24,.10);text-align:center}
+.auth-logo{font-size:11px;letter-spacing:.2em;color:#8A90A0}
+.auth-card h2{margin:8px 0 6px;font-size:20px;font-weight:600}
+.auth-sub{color:#6B7280;font-size:12.5px;margin:0 0 18px}
+.auth-btn{width:100%;height:42px;border-radius:11px;background:#07C160;color:#fff;font-size:14px;font-weight:500}
+.auth-btn:disabled{background:#B9C0C9;cursor:not-allowed}
+.auth-msg{margin:12px 0 0;font-size:11.5px;color:#8A90A0;min-height:16px}
+
 /* 键盘焦点可见（鼠标点击不显示），提升可访问性 */
 :focus-visible{outline:2px solid #2F5FB3;outline-offset:2px;border-radius:6px}
 .topbar :focus-visible{outline-color:#E8834F}
@@ -488,7 +502,16 @@ svg{display:block}
 }
 </style>
 </head>
-<body>
+<body class="gating">
+<div class="auth-gate" id="authGate">
+  <div class="auth-card">
+    <div class="auth-logo">M²STUDIO</div>
+    <h2>团队协作白板</h2>
+    <p class="auth-sub">使用微信扫码登录后进入白板</p>
+    <button class="auth-btn" id="authLogin">微信扫码 / 授权登录</button>
+    <p class="auth-msg" id="authMsg">正在检查登录状态…</p>
+  </div>
+</div>
 <div class="app">
 
   <!-- ========== 顶栏 ========== -->
@@ -4512,6 +4535,7 @@ $('#presence').addEventListener('keydown', e=>{
     e.preventDefault(); e.stopPropagation(); toggleProfPop();
   }
 });
+$('#authLogin').onclick = function(){ cloudLogin(); };
 $('#cloudLogin').onclick = function(){ cloudLogin(); };
 $('#cloudLogout').onclick = function(){ cloudLogout(); };
 $('#peerList').addEventListener('click', e=>{
@@ -5791,11 +5815,11 @@ let cloudTimer = 0, cloudPushing = false, cloudSkipNext = false, cloudWarned = f
 function initCloud(){
   // 云服务绑定发布域名（Origin 精确匹配）：本地预览与 file:// 直接跳过，避免无谓请求
   if(location.protocol === 'file:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost'){
-    cloudState = 'off'; updateCloudUI(); return;
+    cloudState = 'off'; updateCloudUI(); return Promise.resolve(false);
   }
   try{
     if(!window.WorkBuddyCloud || typeof WorkBuddyCloud.createWorkBuddyCloud !== 'function'){
-      cloudState = 'error'; updateCloudUI(); return;
+      cloudState = 'error'; updateCloudUI(); return Promise.resolve(false);
     }
     cloud = WorkBuddyCloud.createWorkBuddyCloud({
       endpoint: CLOUD_CFG.endpoint,
@@ -5803,18 +5827,18 @@ function initCloud(){
       publishableKey: CLOUD_CFG.publishableKey
     });
     cloudState = 'ready'; updateCloudUI();
-    cloudHandleCallback().then(function(){
-      cloudPull();
-      cloudReadSession().then(function(u){ if(u) cloudSyncImages(); });
-    });
     try{
       cloud.auth.onAuthStateChange(function(){
-        cloudReadSession().then(function(u){ if(u) cloudSyncImages(); });
+        cloudReadSession().then(function(u){ if(u && authReady) cloudSyncImages(); });
       });
     }catch(err){}
+    return cloudHandleCallback().then(function(){
+      return cloudReadSession().then(function(){ return true; });
+    });
   }catch(err){
     cloudState = 'error'; updateCloudUI();
     console.warn('[cloud] init failed', err && err.message);
+    return Promise.resolve(false);
   }
 }
 
@@ -5912,7 +5936,7 @@ function cloudPull(){
 }
 
 function cloudSoon(force){
-  if(!cloud) return;
+  if(!cloud || !authReady) return;                 // 未登录时不写云端
   if(seededDemo && !userEdited) return;            // 示例内容不进云端
   if(cloudSkipNext){ cloudSkipNext = false; return; }
   if(!force && !cloudHasContent()) return;         // 空板不覆盖云端的既有内容
@@ -5947,7 +5971,43 @@ function cloudPushNow(){
 }
 
 
-/* ---------- 登录（微信扫码/授权）：只用于图片跨设备，不挡画板 ---------- */
+
+/* ---------- 登录门：未登录不进白板 ---------- */
+let authGateOn = true, authReady = false;
+
+function authGateShow(msg){
+  document.body.classList.add('gating');
+  const m = $('#authMsg'); if(m) m.textContent = msg || '';
+}
+
+function authGateHide(){
+  if(authReady) { document.body.classList.remove('gating'); return; }
+  authReady = true;
+  document.body.classList.remove('gating');
+  cloudAuthUI();
+  seedIfReady();
+  startRelayAutoJoin();
+  if(cloud && cloudUser){ cloudPull(); cloudSyncImages(); }
+}
+
+function authGateFail(msg){
+  authGateShow(msg);
+  const b = $('#authLogin'); if(b) b.disabled = true;
+}
+
+function bootAuthGate(){
+  const local = location.protocol === 'file:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  if(local){ authGateOn = false; authGateHide(); return; }
+  initCloud().then(function(ok){
+    if(!ok || cloudState !== 'ready'){ authGateFail('云服务暂时连不上，请刷新页面重试'); return; }
+    cloudReadSession().then(function(u){
+      if(u){ authGateHide(); }
+      else { authGateShow('请使用微信扫码登录后进入'); }
+    });
+  });
+}
+
+/* ---------- 登录（微信扫码/授权）：全站唯一入口 ---------- */
 let cloudUser = null;
 let imgSyncRunning = false;
 
@@ -5982,7 +6042,7 @@ function cloudLogout(){
   if(!cloud) return;
   cloud.auth.signOut().then(function(){
     cloudUser = null; cloudAuthUI();
-    toast('已退出：图片只保存在本机');
+    authGateShow('已退出登录，请重新扫码');
   }).catch(function(){ toast('退出失败'); });
 }
 
@@ -6595,10 +6655,9 @@ view.y = view.y || (VH/2 - 300);
 applyView();
 setTool('select');
 
-// 若同房间已有成员则同步其内容，否则由本窗口播种示例内容
-setTimeout(()=>{
-  if(!seedPending) return;
-  // 若本窗口在播种前已有内容（载入瞬间就插入/绘制），不再覆盖上示例内容
+// 若同房间已有成员则同步其内容，否则由本窗口播种示例内容（登录后才播种）
+function seedIfReady(){
+  if(!seedPending || !authReady) return;
   if(Object.keys(doc.notes).length || Object.keys(doc.images).length ||
      Object.keys(doc.strokes).length || Object.keys(doc.edges).length) return;
   seedPending = false;
@@ -6606,10 +6665,14 @@ setTimeout(()=>{
   syncNotes(); syncImages(); renderEdges(); drawBoard(); drawInk(); drawOverlay();
   updateHint(); saveSoon();
   drawMinimap();
-}, 320);
+}
+setTimeout(seedIfReady, 320);
 
-// 页面由中继服务器提供时：自动连上同源中继，并进入公共房间（打开就是同一块白板）
-(function autoJoin(){
+// 页面由中继服务器提供时：自动连上同源中继，并进入公共房间（登录后执行）
+let relayJoined = false;
+function startRelayAutoJoin(){
+  if(relayJoined) return;
+  relayJoined = true;
   if(location.protocol !== 'http:' && location.protocol !== 'https:') return;
   // 托管平台常用查询串（sharecode 等）做访问校验：health 探测与 WebSocket 都必须原样带上，
   // 否则会被反向代理 403，页面就会静默退化成「只能同浏览器多窗口同步」。
@@ -6627,10 +6690,10 @@ setTimeout(()=>{
     }
     connectRelay(url);
   }).catch(()=>{});
-})();
+}
 
 // 云同步：等首屏与中继握手先完成，再拉云端快照（失败只影响持久化，不影响协作）
-setTimeout(function(){ initCloud(); }, 700);
+setTimeout(bootAuthGate, 700);
 
 // 向同房间的其他窗口打招呼（握手带重试：后台标签页 / 休眠窗口 / 对方尚未就绪时单次握手会永久错过）
 function sayHello(){
