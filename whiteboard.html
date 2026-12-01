@@ -5763,9 +5763,9 @@ let lastSyncPush = 0;
    doc.images 只上传元数据（有 src 时剥离并标 hasSrc）。
 ================================================================== */
 const CLOUD_CFG = {
-  endpoint: 'https://collab-whiteboard-77706.app.workbuddy.host',
+  endpoint: 'https://wb-cloud-probe-53592.app.workbuddy.host',
   oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
-  publishableKey: 'wbpk_VkbtCkMuOcS5NV5a8VJleL_TZtVPPeAeoiLRM1P7z5Mtv5tWa7RpVsW'
+  publishableKey: 'wbpk_F7tO1lODDPF9NmSeRWP43g_b67AMp4Ww0GiithfV1zzydZi4GV1I0fu'
 };
 const CLOUD_TABLE = 'wb_rooms';
 let cloud = null;
@@ -5850,7 +5850,15 @@ function cloudPull(){
         return false;
       }
       const remoteTs = Number(row.ts) || 0;
-      if(remoteTs <= localSnapTs()){ cloudState = 'ready'; updateCloudUI(); return false; }
+      // 首开时本地只有示例内容，它不是用户的数据：既不该挡住云端拉取，也不该被推上去
+      const seedOnly = !!(seededDemo && !userEdited);
+      if(!seedOnly && remoteTs <= localSnapTs()){ cloudState = 'ready'; updateCloudUI(); return false; }
+      if(seedOnly){
+        doc.notes = {}; doc.strokes = {}; doc.edges = {}; doc.images = {};
+        doc.frames = {}; doc.shapes = {}; doc.texts = {}; doc.comments = {};
+        sel.clear(); seededDemo = false;
+        syncNotes(); syncImages();
+      }
       // 云端不含图片本体：合并前记住本地已有的 src，合并后补回去，别把本机图片抹掉
       const localSrc = {};
       for(const iid in doc.images){ const im = doc.images[iid]; if(im && im.src) localSrc[iid] = im.src; }
@@ -5880,6 +5888,7 @@ function cloudPull(){
 
 function cloudSoon(force){
   if(!cloud) return;
+  if(seededDemo && !userEdited) return;            // 示例内容不进云端
   if(cloudSkipNext){ cloudSkipNext = false; return; }
   if(!force && !cloudHasContent()) return;         // 空板不覆盖云端的既有内容
   if(cloudTimer) clearTimeout(cloudTimer);
@@ -5888,6 +5897,7 @@ function cloudSoon(force){
 
 function cloudPushNow(){
   if(!cloud) return Promise.resolve(false);
+  if(seededDemo && !userEdited) return Promise.resolve(false);
   if(cloudPushing) return Promise.resolve(false);
   const snap = cloudDoc();
   const room = ROOM;

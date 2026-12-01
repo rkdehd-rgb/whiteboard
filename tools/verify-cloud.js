@@ -5,7 +5,7 @@ const http = require('http');
 
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PORT = 9333;
-const BASE = 'https://collab-whiteboard-77706.app.workbuddy.host/?sharecode=2VNXT5LZ37';
+const BASE = 'https://wb-cloud-probe-53592.app.workbuddy.host/?sharecode=VK663JIEHW';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -65,7 +65,7 @@ function getJSON(path){
   await send('Runtime.enable');
 
   /* ---- 1. 读：云端预置的房间应被拉回并渲染 ---- */
-  await goto(BASE + '#room=cloudverify');
+  await goto(BASE + '#room=cloudread2');
   let state = '';
   for (let i = 0; i < 40; i++) {
     state = await evalJS("(window.__WB_CLOUD && window.__WB_CLOUD.state) || ''");
@@ -77,7 +77,7 @@ function getJSON(path){
   console.log('READ ' + readResult);
 
   /* ---- 2. 写：新房间内双击建便签 → 输入 → 点空白提交 → 等云推送 ---- */
-  await goto(BASE + '#room=cloudwrite');
+  await goto(BASE + '#room=cloudwrite2');
   await wait(1800);
   const rect = await evalJS("(()=>{const r=document.querySelector('#viewport').getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()");
   if (!rect) throw new Error('取不到画布坐标');
