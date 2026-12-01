@@ -102,6 +102,41 @@ function key(el, k, mods){
   await wait(180);
   ck(!T.doc.texts[t1.id], '非编辑态退格仍删除选中元素');
 
+  /* ---------- G. 退出编辑后能否再次进入（双击路径） ---------- */
+  var t2 = T.addText(320, 480, { text:'再次编辑我' });
+  await wait(250);
+  var vp = D.querySelector('#viewport');
+  function dblAt(wx, wy){
+    var s = T.toScreen(wx, wy), r = vp.getBoundingClientRect();
+    vp.dispatchEvent(new W.MouseEvent('dblclick', {
+      clientX: r.left + s.x, clientY: r.top + s.y, bubbles:true, cancelable:true
+    }));
+  }
+  var noteN0 = Object.keys(T.doc.notes).length;
+  var noteN0 = Object.keys(T.doc.notes).length;
+  dblAt(t2.x + 24, t2.y + 10);
+  await wait(160);
+  ck(T.editingTextId === t2.id, '第一次双击进入文本编辑');
+  ck(Object.keys(T.doc.notes).length === noteN0, '双击文字不会顺带新建便签（' + noteN0 + ' → ' + Object.keys(T.doc.notes).length + '）');
+
+  key(D.querySelector('#texts [data-id="' + t2.id + '"]'), 'Escape');
+  await wait(200);
+  ck(T.editingTextId === null, 'Esc 退出文本编辑');
+
+  dblAt(t2.x + 24, t2.y + 10);
+  await wait(160);
+  ck(T.editingTextId === t2.id, '退出后再次双击可以重新进入编辑');
+  if(T.editingTextId !== t2.id){
+    var hit = T.hitTop(t2.x + 24, t2.y + 10);
+    P('  调试：命中=' + String(hit) + '；文本=' + JSON.stringify(Object.keys(T.doc.texts).map(function(k){
+      var o = T.doc.texts[k]; return [k, o.x, o.y, o.w, o.z];
+    })) + '；便签=' + JSON.stringify(Object.keys(T.doc.notes).map(function(k){
+      var o = T.doc.notes[k]; return [k, o.x, o.y, o.w, o.h, o.z];
+    })));
+  }
+  key(D.querySelector('#texts [data-id="' + t2.id + '"]') || D, 'Escape');
+  await wait(120);
+
  }catch(err){ fail++; P('\u2717 测试中断: ' + (err && err.message || err)); }
  P('== ' + pass + ' 通过 / ' + fail + ' 失败 ==');
  P('PROBE_END');

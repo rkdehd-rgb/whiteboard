@@ -3700,9 +3700,13 @@ $('#zFit').onclick = zoomFit;
 vp.addEventListener('dblclick', e=>{
   if(e.target.closest('.note') || e.target.closest('.bimg')) return;
   if(e.target.closest('.minimap') || e.target.closest('.zoombar')) return;
-  if(editingId) return;
+  if(editingId || editingTextId) return;
   const p = localPt(e);
   const w = toWorld(p.x, p.y);
+  // 双击落在文本元素上时，这一下属于「进入文字编辑」，不能再顺手建一张便签——
+  // 否则空便签会盖在文字上，之后再也点不进这段文字。
+  const hitK = hitTop(w.x, w.y, { noFrame: true });
+  if(hitK && kType(hitK) === 'tx') return;
   const n = addNote(w.x, w.y);
   sel.clear(); sel.add('n:'+n.id);
   requestDraw();
