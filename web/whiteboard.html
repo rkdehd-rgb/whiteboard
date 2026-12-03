@@ -498,7 +498,9 @@ body.gating .auth-gate{display:flex}
 .auth-sub{color:#6B7280;font-size:12.5px;margin:0 0 18px}
 .auth-btn{width:100%;height:42px;border-radius:11px;background:#07C160;color:#fff;font-size:14px;font-weight:500}
 .auth-btn:disabled{background:#B9C0C9;cursor:not-allowed}
-.auth-msg{margin:12px 0 0;font-size:11.5px;color:#8A90A0;min-height:16px}
+.auth-copy{width:100%;height:36px;margin-top:8px;border-radius:10px;background:#fff;color:#57606A;
+  border:1px solid #E3E2DD;font-size:12.5px}
+.auth-msg{margin:12px 0 0;font-size:11.5px;color:#8A90A0;min-height:16px;line-height:1.6}
 
 /* 键盘焦点可见（鼠标点击不显示），提升可访问性 */
 :focus-visible{outline:2px solid #2F5FB3;outline-offset:2px;border-radius:6px}
@@ -515,6 +517,7 @@ body.gating .auth-gate{display:flex}
     <h2>团队协作白板</h2>
     <p class="auth-sub">使用微信扫码登录后进入白板</p>
     <button class="auth-btn" id="authLogin">微信扫码 / 授权登录</button>
+    <button class="auth-copy" id="authCopy" style="display:none">复制链接到微信中打开</button>
     <p class="auth-msg" id="authMsg">正在检查登录状态…</p>
   </div>
 </div>
@@ -4595,6 +4598,7 @@ $('#presence').addEventListener('keydown', e=>{
   }
 });
 $('#authLogin').onclick = function(){ cloudLogin(); };
+$('#authCopy').onclick = function(){ copyBoardLink(); };
 $('#cloudLogin').onclick = function(){ cloudLogin(); };
 $('#cloudLogout').onclick = function(){ cloudLogout(); };
 $('#peerList').addEventListener('click', e=>{
@@ -6071,9 +6075,49 @@ function cloudPushNow(){
 /* ---------- 登录门：未登录不进白板 ---------- */
 let authGateOn = true, authReady = false;
 
+function authIsWeChat(){ return /MicroMessenger/i.test(navigator.userAgent || ''); }
+function authIsMobile(){ return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || ''); }
+
 function authGateShow(msg){
   document.body.classList.add('gating');
+  const wx = authIsWeChat(), mob = authIsMobile();
   const m = $('#authMsg'); if(m) m.textContent = msg || '';
+  const sub = document.querySelector('.auth-sub');
+  const btn = $('#authLogin');
+  const copy = $('#authCopy');
+  if(btn){
+    btn.textContent = wx ? '微信一键登录' : (mob ? '微信扫码登录' : '微信扫码 / 授权登录');
+  }
+  if(sub){
+    sub.textContent = wx
+      ? '使用当前微信账号授权，无需另一台设备扫码；若出现二维码，长按图片识别即可'
+      : (mob ? '手机无法扫自己屏幕上的二维码：把链接复制到微信中打开最稳妥，也可尝试长按识别' : '使用微信扫码登录后进入白板');
+  }
+  if(copy) copy.style.display = (mob && !wx) ? '' : 'none';
+}
+
+/* 微信外（尤其手机浏览器）复制链接，引导去微信打开 */
+function copyBoardLink(){
+  const url = location.href;
+  function done(){ toast('链接已复制，去微信里粘贴打开'); }
+  function fallback(){
+    try{
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if(ok) done();
+      return ok;
+    }catch(err){ return false; }
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(done).catch(function(){ fallback(); });
+  } else {
+    fallback();
+  }
 }
 
 function authGateHide(){
@@ -6097,8 +6141,16 @@ function bootAuthGate(){
   initCloud().then(function(ok){
     if(!ok || cloudState !== 'ready'){ authGateFail('云服务暂时连不上，请刷新页面重试'); return; }
     cloudReadSession().then(function(u){
-      if(u){ authGateHide(); }
-      else { authGateShow('请使用微信扫码登录后进入'); }
+      if(u){ authGateHide(); return; }
+      if(authIsWeChat() && !sessionStorage.getItem('wb.wxAuto')){
+        sessionStorage.setItem('wb.wxAuto', '1');
+        authGateShow('正在使用当前微信账号登录…');
+        setTimeout(cloudLogin, 400);
+        return;
+      }
+      authGateShow(authIsWeChat()
+        ? '点击下方按钮完成微信授权；若出现二维码，长按图片识别即可'
+        : '请使用微信扫码登录后进入');
     });
   });
 }
@@ -6258,6 +6310,7 @@ function cloudSyncImages(){
 }
 
 /* 给线上排查留的最小接口（不含造数据能力） */
+window.__WB_AUTH = { show: authGateShow, isWeChat: authIsWeChat, isMobile: authIsMobile, login: cloudLogin };
 window.__WB_CLOUD = {
   get state(){ return cloudState; },
   get ready(){ return !!cloud; },
