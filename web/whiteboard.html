@@ -498,6 +498,9 @@ body.gating .auth-gate{display:flex}
 .auth-sub{color:#6B7280;font-size:12.5px;margin:0 0 18px}
 .auth-btn{width:100%;height:42px;border-radius:11px;background:#07C160;color:#fff;font-size:14px;font-weight:500}
 .auth-btn:disabled{background:#B9C0C9;cursor:not-allowed}
+.auth-alt{width:100%;height:38px;margin-top:8px;border-radius:10px;background:#fff;color:#1B1D22;
+  border:1px solid #E3E2DD;font-size:13px}
+.auth-alt:hover{border-color:#C9C5BC}
 .auth-copy{width:100%;height:36px;margin-top:8px;border-radius:10px;background:#fff;color:#57606A;
   border:1px solid #E3E2DD;font-size:12.5px}
 .auth-msg{margin:12px 0 0;font-size:11.5px;color:#8A90A0;min-height:16px;line-height:1.6}
@@ -517,6 +520,7 @@ body.gating .auth-gate{display:flex}
     <h2>团队协作白板</h2>
     <p class="auth-sub">使用微信扫码登录后进入白板</p>
     <button class="auth-btn" id="authLogin">微信扫码 / 授权登录</button>
+    <button class="auth-alt" id="authWorkbuddy">使用 WorkBuddy 账号登录</button>
     <button class="auth-copy" id="authCopy" style="display:none">复制链接到微信中打开</button>
     <p class="auth-msg" id="authMsg">正在检查登录状态…</p>
   </div>
@@ -4598,6 +4602,7 @@ $('#presence').addEventListener('keydown', e=>{
   }
 });
 $('#authLogin').onclick = function(){ cloudLogin(); };
+$('#authWorkbuddy').onclick = function(){ cloudLoginWorkbuddy(); };
 $('#authCopy').onclick = function(){ copyBoardLink(); };
 $('#cloudLogin').onclick = function(){ cloudLogin(); };
 $('#cloudLogout').onclick = function(){ cloudLogout(); };
@@ -6142,12 +6147,6 @@ function bootAuthGate(){
     if(!ok || cloudState !== 'ready'){ authGateFail('云服务暂时连不上，请刷新页面重试'); return; }
     cloudReadSession().then(function(u){
       if(u){ authGateHide(); return; }
-      if(authIsWeChat() && !sessionStorage.getItem('wb.wxAuto')){
-        sessionStorage.setItem('wb.wxAuto', '1');
-        authGateShow('正在使用当前微信账号登录…');
-        setTimeout(cloudLogin, 400);
-        return;
-      }
       authGateShow(authIsWeChat()
         ? '点击下方按钮完成微信授权；若出现二维码，长按图片识别即可'
         : '请使用微信扫码登录后进入');
@@ -6186,6 +6185,17 @@ function cloudLogin(){
     }).catch(function(err){ toast('发起微信登录失败：' + (err && err.message)); });
 }
 
+function cloudLoginWorkbuddy(){
+  if(!cloud){ toast('云服务未连接，稍后再试'); return; }
+  const back = new URL(location.href);
+  ['code','state','provider'].forEach(function(k){ back.searchParams.delete(k); });
+  cloud.auth.signInWithOAuth({ provider: 'workbuddy', redirectTo: back.toString() })
+    .then(function(res){
+      if(res && res.error){ toast('发起登录失败：' + (res.error.message || res.error)); return; }
+      location.assign(res.data.url);
+    }).catch(function(err){ toast('发起登录失败：' + (err && err.message)); });
+}
+
 function cloudLogout(){
   if(!cloud) return;
   cloud.auth.signOut().then(function(){
@@ -6214,16 +6224,21 @@ function cloudReadSession(){
 /* 微信回调：一次性 code，处理完必须从地址栏清掉（保留 sharecode 与 #room） */
 function cloudHandleCallback(){
   const q = new URLSearchParams(location.search);
-  if(q.get('provider') !== 'wechat' || !q.get('code')) return Promise.resolve(false);
+  const provider = q.get('provider');
+  if(!q.get('code') || (provider !== 'wechat' && provider !== 'workbuddy')) return Promise.resolve(false);
   function cleanUrl(){
     const u = new URL(location.href);
     ['code','state','provider'].forEach(function(k){ u.searchParams.delete(k); });
     try{ history.replaceState(null, '', u.toString()); }catch(err){}
   }
-  return cloud.auth.handleWechatWebCallback().then(function(res){
+  // 两个 provider 的回调必须分开处理：用错 handler 会把成功当失败
+  const run = provider === 'wechat'
+    ? cloud.auth.handleWechatWebCallback()
+    : cloud.auth.handleWorkBuddyCallback();
+  return Promise.resolve(run).then(function(res){
     cleanUrl();
     if(res && res.error){ toast('登录失败：' + (res.error.message || res.error)); return false; }
-    toast('微信登录成功，正在同步图片…');
+    toast(provider === 'wechat' ? '微信登录成功，正在同步图片…' : 'WorkBuddy 登录成功，正在同步图片…');
     return true;
   }).catch(function(err){
     cleanUrl();
@@ -6310,7 +6325,7 @@ function cloudSyncImages(){
 }
 
 /* 给线上排查留的最小接口（不含造数据能力） */
-window.__WB_AUTH = { show: authGateShow, isWeChat: authIsWeChat, isMobile: authIsMobile, login: cloudLogin };
+window.__WB_AUTH = { show: authGateShow, isWeChat: authIsWeChat, isMobile: authIsMobile, login: cloudLogin, loginWb: cloudLoginWorkbuddy };
 window.__WB_CLOUD = {
   get state(){ return cloudState; },
   get ready(){ return !!cloud; },
