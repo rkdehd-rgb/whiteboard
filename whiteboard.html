@@ -416,8 +416,11 @@ svg{display:block}
 .bp-item{display:flex;align-items:center;gap:10px;padding:9px 11px;border-bottom:1px solid #F0EEE9}
 .bp-item:last-child{border-bottom:0}
 .bp-item.cur{background:#FFF6F1}
-.bp-thumb{width:96px;height:62px;flex:0 0 auto;border-radius:8px;border:1px solid #ECE9E2;
-  background:#F5F3EE center/cover no-repeat;display:grid;place-items:center;cursor:pointer;overflow:hidden}
+.bp-thumb{width:112px;height:72px;flex:0 0 auto;border-radius:8px;border:1px solid #ECE9E2;
+  background:#F5F3EE center/100% 100% no-repeat;display:grid;place-items:center;cursor:pointer;
+  overflow:hidden;position:relative}
+.bp-viewport{position:absolute;box-sizing:border-box;border:1.5px solid #E2703A;
+  background:rgba(226,112,58,.14);border-radius:2px;pointer-events:none}
 .bp-thumb:hover{border-color:var(--accent)}
 .bp-thumb span{font-size:10px;color:#B7B3AA;white-space:nowrap}
 .bp-thumb.has span{display:none}
@@ -4762,12 +4765,12 @@ function idbThumbStore(mode){
     catch(err){ return null; }
   });
 }
-function thumbPut(id, url){
+function thumbPut(id, url, box){
   if(!url) return Promise.resolve(false);
   return idbThumbStore('readwrite').then(store => new Promise(resolve => {
     if(!store) return resolve(false);
     try{
-      const req = store.put({ id:id, url:url, ts:Date.now() });
+      const req = store.put({ id:id, url:url, box:box || null, ts:Date.now() });
       req.onsuccess = () => resolve(true);
       req.onerror = () => resolve(false);
     }catch(err){ resolve(false); }
@@ -4775,11 +4778,14 @@ function thumbPut(id, url){
 }
 function thumbGet(id){
   return idbThumbStore('readonly').then(store => new Promise(resolve => {
-    if(!store) return resolve('');
+    if(!store) return resolve(null);
     try{
       const req = store.get(id);
-      req.onsuccess = () => { const v = req.result; resolve(v && typeof v.url === 'string' ? v.url : ''); };
-      req.onerror = () => resolve('');
+      req.onsuccess = () => {
+        const v = req.result;
+        resolve(v && typeof v.url === 'string' ? { url:v.url, box:v.box || null } : null);
+      };
+      req.onerror = () => resolve(null);
     }catch(err){ resolve(''); }
   }));
 }
@@ -6531,13 +6537,16 @@ function makeBoardThumb(){
   return new Promise(function(resolve){
     setTimeout(function(){
       try{
-        if(!contentBounds()) return resolve('');
+        const b = contentBounds();
+        if(!b) return resolve(null);
+        const pad = 46;
+        const box = { x0: b.x - pad, y0: b.y - pad, w: b.w + pad*2, h: b.h + pad*2 };
         const oHD = exportHD, oGrid = exportGrid, oPF = exportPerFrame;
         exportHD = false; exportGrid = false; exportPerFrame = false;
         let r = null;
         try{ r = renderExport(); }
         finally{ exportHD = oHD; exportGrid = oGrid; exportPerFrame = oPF; }
-        if(!r || !r.canvas) return resolve('');
+        if(!r || !r.canvas) return resolve(null);
         const src = r.canvas;
         const W = 320, H = Math.max(1, Math.round(W * src.height / src.width));
         const c = document.createElement('canvas');
@@ -6546,9 +6555,9 @@ function makeBoardThumb(){
         g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, W, H);
         g.drawImage(src, 0, 0, W, H);
         const url = c.toDataURL('image/jpeg', 0.72);
-        thumbPut(room, url);
-        resolve(url);
-      }catch(err){ resolve(''); }
+        thumbPut(room, url, box);
+        resolve({ url: url, box: box });
+      }catch(err){ resolve(null); }
     }, 30);
   });
 }
@@ -6579,16 +6588,50 @@ function renderBoards(){
   fillBoardThumbs(list);
 }
 
+/* 当前视口在世界坐标里占整板的哪一块（百分比，用于叠加框） */
+function viewportBoxPct(box){
+  if(!box || !box.w || !box.h) return null;
+  const vw = VW / view.z, vh = VH / view.z;
+  const wx = -view.x / view.z, wy = -view.y / view.z;
+  return {
+    left: (wx - box.x0) / box.w * 100,
+    top: (wy - box.y0) / box.h * 100,
+    width: vw / box.w * 100,
+    height: vh / box.h * 100
+  };
+}
+
+function applyViewportBox(el, box){
+  if(!el) return;
+  const p = viewportBoxPct(box);
+  if(!p) return;
+  let f = el.querySelector('.bp-viewport');
+  if(!f){
+    f = document.createElement('div');
+    f.className = 'bp-viewport';
+    el.appendChild(f);
+  }
+  // 视口可能比整板还大：裁剪到缩略图范围内，避免框跑到图外
+  const L = Math.max(0, Math.min(100, p.left));
+  const T = Math.max(0, Math.min(100, p.top));
+  f.style.left = L + '%';
+  f.style.top = T + '%';
+  f.style.width = Math.max(0, Math.min(100 - L, p.width)) + '%';
+  f.style.height = Math.max(0, Math.min(100 - T, p.height)) + '%';
+  el.classList.add('has');
+}
+
 /* 异步补图：没有缩略图的显示占位，取到后设置背景 */
 function fillBoardThumbs(list){
   const box = $('#bpList'); if(!box) return;
   (list || []).forEach(function(b){
     const el = box.querySelector('.bp-thumb[data-thumb="' + b.id + '"]');
     if(!el) return;
-    thumbGet(b.id).then(function(url){
-      if(!url) return;
-      el.style.backgroundImage = 'url("' + url + '")';
+    thumbGet(b.id).then(function(rec){
+      if(!rec || !rec.url) return;
+      el.style.backgroundImage = 'url("' + rec.url + '")';
       el.classList.add('has');
+      if(b.id === ROOM && rec.box) applyViewportBox(el, rec.box);
     });
   });
 }
@@ -6599,10 +6642,14 @@ function openBoards(){
   $('#bpName').value = '';
   renderBoards();
   bpEl.classList.add('on');
-  makeBoardThumb().then(function(url){
-    if(!url) return;
+  makeBoardThumb().then(function(rec){
+    if(!rec || !rec.url) return;
     const el = document.querySelector('.bp-thumb[data-thumb="' + ROOM + '"]');
-    if(el){ el.style.backgroundImage = 'url("' + url + '")'; el.classList.add('has'); }
+    if(el){
+      el.style.backgroundImage = 'url("' + rec.url + '")';
+      el.classList.add('has');
+      applyViewportBox(el, rec.box);
+    }
   });
 }
 function closeBoards(){ bpEl.classList.remove('on'); }

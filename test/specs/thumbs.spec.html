@@ -32,9 +32,11 @@ async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ i
   var roomA = T.ROOM;
 
   /* A. 生成缩略图 */
-  var url = await T.makeBoardThumb();
-  ck(typeof url === 'string' && url.indexOf('data:image/jpeg') === 0, '当前白板能生成 JPEG 缩略图');
+  var rec = await T.makeBoardThumb();
+  var url = rec && rec.url || '';
+  ck(url.indexOf('data:image/jpeg') === 0, '当前白板能生成 JPEG 缩略图');
   ck(url.length > 1200, '缩略图不是空白（' + (url.length / 1024).toFixed(1) + 'KB）');
+  ck(!!(rec && rec.box && rec.box.w > 0 && rec.box.h > 0), '缩略图记录了对应的世界区域');
 
   /* B. 面板里出现缩略图并回填 */
   T.renderBoards();
@@ -44,6 +46,10 @@ async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ i
   ck(thumbs.length >= 1, '存档列表渲染出缩略图位（' + thumbs.length + '）');
   var curThumb = D.querySelector('#bpList .bp-thumb[data-thumb="' + roomA + '"]');
   ck(!!curThumb && curThumb.classList.contains('has'), '当前白板的缩略图已回填');
+  var vpBox = curThumb && curThumb.querySelector('.bp-viewport');
+  ck(!!vpBox, '当前板缩略图叠加了视口框');
+  var vw = vpBox ? parseFloat(vpBox.style.width) : 0;
+  ck(vw > 0 && vw <= 200, '视口框尺寸合理（' + (vpBox ? vpBox.style.width : '无') + '）');
   T.closeBoards();
 
   /* C. 点击另一块板的缩略图可以切换 */
@@ -54,6 +60,7 @@ async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ i
   await wait(800);
   var thumbA = D.querySelector('#bpList .bp-thumb[data-thumb="' + roomA + '"]');
   ck(!!thumbA, '第二块板的面板里能看到第一块板的缩略图');
+  ck(!!thumbA && !thumbA.querySelector('.bp-viewport'), '非当前板的缩略图不画视口框');
   if(thumbA) thumbA.dispatchEvent(new W.MouseEvent('click', { bubbles:true, cancelable:true }));
   await wait(900);
   ck(T.ROOM === roomA, '点击缩略图切回对应白板');
