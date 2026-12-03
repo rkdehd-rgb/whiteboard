@@ -487,7 +487,7 @@ svg{display:block}
 .cm-foot{display:flex;gap:6px}
 .cm-input{flex:1;font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,.15);border-radius:8px}
 /* 登录门 */
-body.gating .app{display:none}
+body.gating .app{visibility:hidden}
 .auth-gate{position:fixed;inset:0;z-index:4000;display:none;align-items:center;justify-content:center;
   background:#F7F7F4;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#1B1D22}
 body.gating .auth-gate{display:flex}
@@ -6129,6 +6129,8 @@ function authGateHide(){
   if(authReady) { document.body.classList.remove('gating'); return; }
   authReady = true;
   document.body.classList.remove('gating');
+  try{ resize(); }catch(err){}          // 登录门期间画布可能是 0×0，这里重新量一次
+  try{ drawBoard(); drawInk(); drawOverlay(); }catch(err){}
   cloudAuthUI();
   seedIfReady();
   startRelayAutoJoin();

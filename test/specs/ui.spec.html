@@ -23,6 +23,16 @@ async function until(fn, ms){ var t0=Date.now(); while(Date.now()-t0<ms){ try{ i
 
   /* ---------- a11y ---------- */
   var tools = [].slice.call(D.querySelectorAll('#tools .tool[data-tool]'));
+  /* 登录门曾用 display:none 藏白板，导致画布初始化成 0×0（画了看不见） */
+  var inkC = D.querySelector('#ink'), boardC = D.querySelector('#board');
+  ck(!!inkC && inkC.width > 100 && inkC.height > 100,
+     '主画布有有效尺寸（' + (inkC ? inkC.width + '×' + inkC.height : 'null') + '）');
+  ck(!!boardC && boardC.width === inkC.width, '底层画布与笔迹层尺寸一致');
+  /* 登录门曾用 display:none 藏白板，导致画布初始化成 0×0（画了看不见） */
+  var inkC = D.querySelector('#ink'), boardC = D.querySelector('#board');
+  ck(!!inkC && inkC.width > 100 && inkC.height > 100,
+     '主画布有有效尺寸（' + (inkC ? inkC.width + '×' + inkC.height : 'null') + '）');
+  ck(!!boardC && boardC.width === inkC.width, '底层画布与笔迹层尺寸一致');
   ck(tools.length >= 11, '工具栏按钮数量正常（' + tools.length + '）');
   ck(tools.every(function(b){ return !!(b.getAttribute('aria-label') || '').trim(); }), '每个工具按钮都有 aria-label');
   ck(tools.every(function(b){ return b.hasAttribute('aria-pressed'); }), '工具按钮带 aria-pressed');
