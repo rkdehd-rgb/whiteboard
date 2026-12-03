@@ -6091,12 +6091,12 @@ function authGateShow(msg){
   const btn = $('#authLogin');
   const copy = $('#authCopy');
   if(btn){
-    btn.textContent = wx ? '微信一键登录' : (mob ? '微信扫码登录' : '微信扫码 / 授权登录');
+    btn.textContent = wx ? '微信扫码登录（需摄像头）' : (mob ? '微信扫码登录' : '微信扫码 / 授权登录');
   }
   if(sub){
     sub.textContent = wx
-      ? '使用当前微信账号授权，无需另一台设备扫码；若出现二维码，长按图片识别即可'
-      : (mob ? '手机无法扫自己屏幕上的二维码：把链接复制到微信中打开最稳妥，也可尝试长按识别' : '使用微信扫码登录后进入白板');
+      ? '微信登录二维码只能摄像头扫描（长按与相册识别已被微信禁用）；手机请用下方「使用 WorkBuddy 账号登录」'
+      : (mob ? '手机无法扫自己屏幕上的二维码：请用下方「使用 WorkBuddy 账号登录」，或换电脑扫码' : '使用微信扫码登录后进入白板');
   }
   if(copy) copy.style.display = (mob && !wx) ? '' : 'none';
 }
@@ -6148,7 +6148,7 @@ function bootAuthGate(){
     cloudReadSession().then(function(u){
       if(u){ authGateHide(); return; }
       authGateShow(authIsWeChat()
-        ? '点击下方按钮完成微信授权；若出现二维码，长按图片识别即可'
+        ? '手机请点「使用 WorkBuddy 账号登录」，不需要扫描二维码'
         : '请使用微信扫码登录后进入');
     });
   });
